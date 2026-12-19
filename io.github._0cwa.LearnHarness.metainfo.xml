@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github._0cwa.LearnHarness</id>
+  <name>LearnHarness</name>
+  <summary>Study with adaptive lessons and a personal knowledge graph</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="io.github.amosblomqvist"><name>Amos Blomqvist</name></developer>
+  <description>
+    <p>Choose a learning goal, practice with an AI tutor, and track your understanding across sessions. Connect your own model provider or use a local model server.</p>
+    <p>This community package is maintained independently of LearnHarness.</p>
+  </description>
+  <launchable type="desktop-id">io.github._0cwa.LearnHarness.desktop</launchable>
+  <url type="homepage">https://github.com/amosblomqvist/learnharness</url>
+  <url type="bugtracker">https://github.com/0cwa/learnharness-flatpak/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.9.2" date="2026-12-17"/>
+  </releases>
+</component>

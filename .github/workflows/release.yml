@@ -1,0 +1,58 @@
+name: Release Flatpak
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "learnharness-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, for example learnharness-v0.9.2"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      revision: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified bundles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: learnharness-flatpak-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+
+          sha256sum -c ./*.sha256
+          sha256sum ./*.flatpak > SHA256SUMS
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/* --clobber
+          else
+            gh release create "$TAG_NAME" dist/* --verify-tag --title "$TAG_NAME" --generate-notes
+          fi

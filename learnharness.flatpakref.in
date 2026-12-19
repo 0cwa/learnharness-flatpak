@@ -1,0 +1,12 @@
+[Flatpak Ref]
+Title=LearnHarness
+Name=io.github._0cwa.LearnHarness
+Branch=master
+Url=@FLATPAK_REPO_URL@/repo/
+SuggestRemoteName=learnharness
+Homepage=https://github.com/@GITHUB_REPOSITORY@
+Comment=Unofficial Flatpak package for LearnHarness
+Description=LearnHarness packaged as a Flatpak from the upstream AppImage.
+RuntimeRepo=https://flathub.org/repo/flathub.flatpakrepo
+IsRuntime=false
+GPGKey=@GPG_KEY@

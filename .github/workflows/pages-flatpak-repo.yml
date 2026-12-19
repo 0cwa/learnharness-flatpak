@@ -1,0 +1,412 @@
+name: Publish Flatpak Repository to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: learnharness-flatpak-pages
+  cancel-in-progress: true
+
+env:
+  APP_ID: io.github._0cwa.LearnHarness
+  COLLECTION_ID: io.github._0cwa.LearnHarness.Repository
+  RUNTIME_REPO: https://flathub.org/repo/flathub.flatpakrepo
+
+jobs:
+  build:
+    name: Build unsigned OSTree repo (${{ matrix.variant.arch }})
+    if: ${{ github.ref == 'refs/heads/main' && (vars.PUBLISH_FLATPAK_REPO == 'true' || github.event_name == 'workflow_dispatch') }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+      # Preserve the image's SDKs on a writable volume, outside overlayfs.
+      volumes:
+        - /var/lib/flatpak
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - arch: x86_64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.variant.runner }}
+    steps:
+      # Pin the source to the commit that triggered this run. No secrets are
+      # available in this job; it only produces unsigned repository data.
+      - name: Check out triggering commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Check repository source
+        run: bash tests/check-publication.sh source
+
+      - name: Set stable build timestamp
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          source_date_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
+          test "$source_date_epoch" -gt 0
+          echo "SOURCE_DATE_EPOCH=$source_date_epoch" >> "$GITHUB_ENV"
+
+      - name: Restore architecture repository history
+        id: build-repo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: repo-${{ matrix.variant.arch }}
+          key: learnharness-flatpak-build-${{ matrix.variant.arch }}-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            learnharness-flatpak-build-${{ matrix.variant.arch }}-${{ github.ref_name }}-
+
+      - name: Build unsigned architecture repository
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          flatpak remote-add --user --if-not-exists flathub "$RUNTIME_REPO"
+
+          flatpak-builder \
+            --disable-rofiles-fuse \
+            --force-clean \
+            --install-deps-from=flathub \
+            --arch="${{ matrix.variant.arch }}" \
+            --repo="repo-${{ matrix.variant.arch }}" \
+            --collection-id="$COLLECTION_ID" \
+            "builddir-${{ matrix.variant.arch }}" \
+            io.github._0cwa.LearnHarness.yml
+
+          expected_ref="app/${APP_ID}/${{ matrix.variant.arch }}/master"
+          ostree rev-parse \
+            --repo="repo-${{ matrix.variant.arch }}" \
+            "$expected_ref" > "learnharness-commit-${{ matrix.variant.arch }}.txt"
+
+          printf '%s\n' "$expected_ref" > "learnharness-ref-${{ matrix.variant.arch }}.txt"
+
+      - name: Check installed repository bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch="${{ matrix.variant.arch }}"
+          bundle="learnharness-pages-${arch}.flatpak"
+          flatpak build-bundle --arch="$arch" --runtime-repo="$RUNTIME_REPO" \
+            "repo-${arch}" "$bundle" "$APP_ID" master
+          bash tests/check-publication.sh installed "$bundle"
+          test "$(ostree rev-parse --repo="repo-${arch}" "app/${APP_ID}/${arch}/master")" \
+            = "$(<"learnharness-commit-${arch}.txt")"
+
+      - name: Archive validated architecture repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Upload one archive so the repository's object layout is preserved
+          # when the untrusted build result crosses the job boundary.
+          tar \
+            --sort=name \
+            --mtime="@${SOURCE_DATE_EPOCH}" \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            -czf "learnharness-ostree-${{ matrix.variant.arch }}.tar.gz" \
+            "repo-${{ matrix.variant.arch }}"
+
+      - name: Upload unsigned architecture repository
+        uses: actions/upload-artifact@v7
+        with:
+          name: learnharness-ostree-${{ matrix.variant.arch }}
+          path: |
+            learnharness-ostree-${{ matrix.variant.arch }}.tar.gz
+            learnharness-ref-${{ matrix.variant.arch }}.txt
+            learnharness-commit-${{ matrix.variant.arch }}.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Save architecture repository history
+        uses: actions/cache/save@v4
+        with:
+          path: repo-${{ matrix.variant.arch }}
+          key: ${{ steps.build-repo-cache.outputs.cache-primary-key }}
+
+  aggregate:
+    name: Sign and publish x86_64 repository
+    needs: build
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+      # Preserve the image's SDKs on a writable volume, outside overlayfs.
+      volumes:
+        - /var/lib/flatpak
+    steps:
+      - name: Check out triggering commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set stable build timestamp
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          source_date_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
+          test "$source_date_epoch" -gt 0
+          echo "SOURCE_DATE_EPOCH=$source_date_epoch" >> "$GITHUB_ENV"
+
+      - name: Import Flatpak repository signing key
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${FLATPAK_GPG_PRIVATE_KEY:-}" ] || [ -z "${FLATPAK_GPG_KEY_ID:-}" ]; then
+            echo "Set FLATPAK_GPG_PRIVATE_KEY and FLATPAK_GPG_KEY_ID before publishing." >&2
+            exit 1
+          fi
+
+          gnupg_home="$RUNNER_TEMP/gnupg"
+          mkdir -p "$gnupg_home"
+          chmod 700 "$gnupg_home"
+          printf '%s' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --homedir "$gnupg_home" --import
+          gpg --batch --homedir "$gnupg_home" --list-secret-keys "$FLATPAK_GPG_KEY_ID" >/dev/null
+
+          gpg --batch --homedir "$gnupg_home" --export "$FLATPAK_GPG_KEY_ID" \
+            | base64 --wrap=0 > "$RUNNER_TEMP/learnharness-flatpak.gpg.b64"
+
+          echo "GNUPGHOME=$gnupg_home" >> "$GITHUB_ENV"
+
+      - name: Download unsigned architecture repository
+        uses: actions/download-artifact@v8
+        with:
+          name: learnharness-ostree-x86_64
+          path: inputs/learnharness-ostree-x86_64
+
+      - name: Restore previous final repository
+        id: repo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: site/repo
+          key: learnharness-flatpak-pages-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            learnharness-flatpak-pages-${{ github.ref_name }}-
+
+      - name: Validate, sign, and aggregate exact application ref
+        env:
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p site
+          if [ ! -f site/repo/config ]; then
+            ostree init \
+              --repo=site/repo \
+              --mode=archive-z2 \
+              --collection-id="$COLLECTION_ID"
+          fi
+
+          arch=x86_64
+          artifact_dir="inputs/learnharness-ostree-${arch}"
+          archive="$artifact_dir/learnharness-ostree-${arch}.tar.gz"
+          ref_file="$artifact_dir/learnharness-ref-${arch}.txt"
+          commit_file="$artifact_dir/learnharness-commit-${arch}.txt"
+          expected_ref="app/${APP_ID}/${arch}/master"
+
+          test -s "$archive" || { echo "Missing repository archive: $archive" >&2; exit 1; }
+          test -s "$ref_file" || { echo "Missing application ref: $ref_file" >&2; exit 1; }
+          test "$(<"$ref_file")" = "$expected_ref"
+          test -s "$commit_file"
+          validated_commit="$(<"$commit_file")"
+          [[ "$validated_commit" =~ ^[a-f0-9]{64}$ ]]
+
+          extract_dir="$RUNNER_TEMP/learnharness-${arch}"
+          mkdir -p "$extract_dir"
+          tar -xzf "$archive" -C "$extract_dir"
+          source_repo="$extract_dir/repo-${arch}"
+          test -f "$source_repo/config"
+          ostree fsck --repo="$source_repo" --all
+          test "$(ostree rev-parse --repo="$source_repo" "$expected_ref")" = "$validated_commit"
+
+          # Pull only the exact app ref. Runtime and appstream refs from the
+          # unsigned source repository are intentionally not published.
+          ostree pull-local \
+            --repo=site/repo \
+            --untrusted \
+            --depth=-1 \
+            "$source_repo" \
+            "$expected_ref"
+
+          test "$(ostree rev-parse --repo=site/repo "$expected_ref")" = "$validated_commit"
+
+          flatpak build-sign \
+            --gpg-sign="$FLATPAK_GPG_KEY_ID" \
+            --gpg-homedir="$GNUPGHOME" \
+            --arch="$arch" \
+            site/repo \
+            "$APP_ID" \
+            master
+
+          commit="$(ostree rev-parse --repo=site/repo "$expected_ref")"
+          ostree show --repo=site/repo --list-detached-metadata-keys "$commit" \
+            | grep -qx 'ostree.gpgsigs'
+
+          flatpak build-update-repo \
+            --gpg-sign="$FLATPAK_GPG_KEY_ID" \
+            --gpg-homedir="$GNUPGHOME" \
+            --generate-static-deltas \
+            --collection-id="$COLLECTION_ID" \
+            --deploy-sideload-collection-id \
+            --title="LearnHarness Flatpak" \
+            --comment="Unofficial Flatpak repository for LearnHarness" \
+            --description="LearnHarness packaged as a Flatpak from the upstream AppImage." \
+            --homepage="https://github.com/$GITHUB_REPOSITORY" \
+            --default-branch=master \
+            site/repo
+
+          ostree fsck --repo=site/repo --all
+
+      - name: Generate Pages metadata and index
+        env:
+          FLATPAK_REPO_URL: ${{ vars.FLATPAK_REPO_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          pages_url="${FLATPAK_REPO_URL:-}"
+          if [ -z "$pages_url" ]; then
+            repo_name="${GITHUB_REPOSITORY#*/}"
+            if [ "$repo_name" = "${GITHUB_REPOSITORY_OWNER}.github.io" ]; then
+              pages_url="https://${GITHUB_REPOSITORY_OWNER}.github.io"
+            else
+              pages_url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${repo_name}"
+            fi
+          fi
+          pages_url="${pages_url%/}"
+          case "$pages_url" in
+            https://*) ;;
+            *)
+              echo "FLATPAK_REPO_URL must be an HTTPS site root." >&2
+              exit 1
+              ;;
+          esac
+
+          gpg_key="$(<"$RUNNER_TEMP/learnharness-flatpak.gpg.b64")"
+          escaped_pages_url="$(printf '%s' "$pages_url" | sed 's/[&|\\]/\\&/g')"
+          escaped_repository="$(printf '%s' "$GITHUB_REPOSITORY" | sed 's/[&|\\]/\\&/g')"
+          escaped_gpg_key="$(printf '%s' "$gpg_key" | sed 's/[&|\\]/\\&/g')"
+
+          sed \
+            -e "s|@FLATPAK_REPO_URL@|$escaped_pages_url|g" \
+            -e "s|@GITHUB_REPOSITORY@|$escaped_repository|g" \
+            -e "s|@GPG_KEY@|$escaped_gpg_key|g" \
+            learnharness.flatpakrepo.in > site/learnharness.flatpakrepo
+
+          sed \
+            -e "s|@FLATPAK_REPO_URL@|$escaped_pages_url|g" \
+            -e "s|@GITHUB_REPOSITORY@|$escaped_repository|g" \
+            -e "s|@GPG_KEY@|$escaped_gpg_key|g" \
+            learnharness.flatpakref.in > site/learnharness.flatpakref
+
+          {
+            printf '%s\n' '<!doctype html>'
+            printf '%s\n' '<html lang="en">'
+            printf '%s\n' '<head>'
+            printf '%s\n' '  <meta charset="utf-8">'
+            printf '%s\n' '  <meta name="viewport" content="width=device-width, initial-scale=1">'
+            printf '%s\n' '  <title>LearnHarness Flatpak Repository</title>'
+            printf '%s\n' '</head>'
+            printf '%s\n' '<body>'
+            printf '%s\n' '  <h1>LearnHarness Flatpak Repository</h1>'
+            printf '%s\n' '  <p><a href="learnharness.flatpakrepo">Add the LearnHarness Flatpak remote</a></p>'
+            printf '%s\n' '  <p><a href="learnharness.flatpakref">Install LearnHarness from this remote</a></p>'
+            printf '%s\n' '  <pre>flatpak remote-add --user --if-not-exists learnharness '
+            printf '%s/learnharness.flatpakrepo\n' "$pages_url"
+            printf '%s\n' 'flatpak install --user learnharness io.github._0cwa.LearnHarness'
+            printf '%s\n' 'flatpak update --user io.github._0cwa.LearnHarness</pre>'
+            printf '%s\n' '</body>'
+            printf '%s\n' '</html>'
+          } > site/index.html
+
+      - name: Validate Pages payload and exact application ref
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -s site/repo/summary
+          test -s site/repo/summary.sig
+          test -s site/learnharness.flatpakrepo
+          test -s site/learnharness.flatpakref
+          test -s site/index.html
+
+          expected_ref="app/${APP_ID}/x86_64/master"
+          ostree rev-parse --repo=site/repo "$expected_ref" >/dev/null
+          grep -Fq "$expected_ref" <(ostree refs --repo=site/repo --list)
+
+          if find site -type l -print -quit | grep -q .; then
+            echo "GitHub Pages artifacts must not contain symlinks." >&2
+            exit 1
+          fi
+
+          grep -Eq '^Url=https://[^[:space:]]+/repo/$' site/learnharness.flatpakrepo
+          grep -Eq '^Homepage=https://github\.com/[^[:space:]]+$' site/learnharness.flatpakrepo
+          grep -Eq '^DefaultBranch=master$' site/learnharness.flatpakrepo
+          grep -Eq '^DeploySideloadCollectionID=io\.github\._0cwa\.LearnHarness\.Repository$' site/learnharness.flatpakrepo
+          grep -Eq '^GPGKey=[A-Za-z0-9+/=]+$' site/learnharness.flatpakrepo
+          grep -Eq '^Name=io\.github\._0cwa\.LearnHarness$' site/learnharness.flatpakref
+          grep -Eq '^Branch=master$' site/learnharness.flatpakref
+          grep -Eq '^Url=https://[^[:space:]]+/repo/$' site/learnharness.flatpakref
+          grep -Eq '^Homepage=https://github\.com/[^[:space:]]+$' site/learnharness.flatpakref
+          grep -Eq '^RuntimeRepo=https://flathub\.org/repo/flathub\.flatpakrepo$' site/learnharness.flatpakref
+          grep -Eq '^IsRuntime=false$' site/learnharness.flatpakref
+          grep -Eq '^GPGKey=[A-Za-z0-9+/=]+$' site/learnharness.flatpakref
+          if grep -Eq '@[A-Z_]+@' site/learnharness.flatpakrepo site/learnharness.flatpakref; then
+            echo "Unexpanded placeholders remain in repository descriptors." >&2
+            exit 1
+          fi
+          grep -Fq 'learnharness.flatpakrepo' site/index.html
+          grep -Fq 'learnharness.flatpakref' site/index.html
+          grep -Fq 'flatpak install --user learnharness io.github._0cwa.LearnHarness' site/index.html
+          grep -Fq 'flatpak update --user io.github._0cwa.LearnHarness' site/index.html
+
+      - name: Save final repository history
+        uses: actions/cache/save@v4
+        with:
+          path: site/repo
+          key: ${{ steps.repo-cache.outputs.cache-primary-key }}
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: aggregate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@v4

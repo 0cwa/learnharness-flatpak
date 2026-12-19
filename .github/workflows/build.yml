@@ -1,0 +1,55 @@
+name: Build and verify Flatpak
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        type: boolean
+        default: false
+      revision:
+        type: string
+        default: ''
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+      volumes:
+        - /var/lib/flatpak
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        if: inputs.candidate
+        with:
+          name: candidate
+      - run: bash tests/check-publication.sh source
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: learnharness-x86_64.flatpak
+          manifest-path: io.github._0cwa.LearnHarness.yml
+          arch: x86_64
+          upload-artifact: false
+          verbose: true
+      - run: bash tests/check-publication.sh installed learnharness-x86_64.flatpak
+      - run: sha256sum learnharness-x86_64.flatpak > learnharness-x86_64.flatpak.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: learnharness-flatpak-x86_64
+          path: |
+            learnharness-x86_64.flatpak
+            learnharness-x86_64.flatpak.sha256
+          if-no-files-found: error
+          compression-level: 0

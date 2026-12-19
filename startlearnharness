@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+export PATH="$PATH:$HOME/.local/bin"
+export CLAUDE_CONFIG_DIR="$HOME/.claude"
+platform=x11
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then platform=wayland; fi
+exec zypak-wrapper /app/learnharness/learnharness --ozone-platform="$platform" "$@"
