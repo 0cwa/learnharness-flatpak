@@ -335,8 +335,7 @@ jobs:
             printf '%s\n' '  <h1>LearnHarness Flatpak Repository</h1>'
             printf '%s\n' '  <p><a href="learnharness.flatpakrepo">Add the LearnHarness Flatpak remote</a></p>'
             printf '%s\n' '  <p><a href="learnharness.flatpakref">Install LearnHarness from this remote</a></p>'
-            printf '%s\n' '  <pre>flatpak remote-add --user --if-not-exists learnharness '
-            printf '%s/learnharness.flatpakrepo\n' "$pages_url"
+            printf '  <pre>flatpak remote-add --user --if-not-exists learnharness %s/learnharness.flatpakrepo\n' "$pages_url"
             printf '%s\n' 'flatpak install --user learnharness io.github._0cwa.LearnHarness'
             printf '%s\n' 'flatpak update --user io.github._0cwa.LearnHarness</pre>'
             printf '%s\n' '</body>'
@@ -379,7 +378,7 @@ jobs:
             echo "Unexpanded placeholders remain in repository descriptors." >&2
             exit 1
           fi
-          grep -Fq 'learnharness.flatpakrepo' site/index.html
+          grep -Eq 'flatpak remote-add --user --if-not-exists learnharness https://[^[:space:]]+/learnharness\.flatpakrepo$' site/index.html
           grep -Fq 'learnharness.flatpakref' site/index.html
           grep -Fq 'flatpak install --user learnharness io.github._0cwa.LearnHarness' site/index.html
           grep -Fq 'flatpak update --user io.github._0cwa.LearnHarness' site/index.html
