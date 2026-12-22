@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -40,10 +41,13 @@ def patch(root):
     # A window that covers the screen looks fullscreen to tiling scripts such as
     # Karousel, which then float it. Upstream always opens at 1440x900. Fit the
     # smallest display instead, writing over the comment that follows the size.
-    size_start = source.index(b"\t\twidth: 1440,")
-    size_end = source.index(b'\t\t...(process.platform === "darwin"', size_start)
+    size = b"\t\twidth: 1440,\n\t\theight: 900,\n\t\ttitle: PRODUCT_NAME,\n"
+    before, found, after = source.partition(size)
+    comment = re.match(rb"(?:\t\t//.*\n)*", after)[0]
+    if not found or not re.search(rb'const \{[^}]*\bscreen\b[^}]*\} = require\("electron"\)', before):
+        raise ValueError("Review upstream window size")
     fit = b"Math.min(%d, ...screen.getAllDisplays().map(d => Math.floor(d.workArea.%s * 0.9)))"
-    source = replace_once(source, source[size_start:size_end],
+    source = replace_once(source, size + comment,
         b"\t\twidth: " + fit % (1440, b"width") + b",\n\t\theight: " + fit % (900, b"height")
         + b",\n\t\ttitle: PRODUCT_NAME,\n")
     integrity = entry["integrity"]
