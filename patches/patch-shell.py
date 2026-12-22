@@ -37,6 +37,15 @@ def patch(root):
     source = replace_once(source, b"dev build", b"Flatpak")
     menu = next(line for line in source.splitlines() if b'label: "Check for Updates' in line)
     source = replace_once(source, menu, b"")
+    # A window that covers the screen looks fullscreen to tiling scripts such as
+    # Karousel, which then float it. Upstream always opens at 1440x900. Fit the
+    # smallest display instead, writing over the comment that follows the size.
+    size_start = source.index(b"\t\twidth: 1440,")
+    size_end = source.index(b'\t\t...(process.platform === "darwin"', size_start)
+    fit = b"Math.min(%d, ...screen.getAllDisplays().map(d => Math.floor(d.workArea.%s * 0.9)))"
+    source = replace_once(source, source[size_start:size_end],
+        b"\t\twidth: " + fit % (1440, b"width") + b",\n\t\theight: " + fit % (900, b"height")
+        + b",\n\t\ttitle: PRODUCT_NAME,\n")
     integrity = entry["integrity"]
     block = integrity["blockSize"]
     if integrity["algorithm"] != "SHA256" or len(original) > block:
