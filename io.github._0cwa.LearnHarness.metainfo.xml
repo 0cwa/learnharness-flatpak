@@ -14,7 +14,7 @@
       <li>Build a knowledge graph that carries over between sessions</li>
       <li>Bring your own PDFs, photos and notes</li>
     </ul>
-    <p>Connect your own model provider or use a local model server. Your chats, graph and settings stay on your computer; model requests go to the provider you choose.</p>
+    <p>Connect your own model provider or use a local model server. Your chats, graph and settings stay on your computer; model requests go to the provider you choose. Web research and cloud dictation also use online services.</p>
     <p>This is an unofficial community build.</p>
   </description>
   <launchable type="desktop-id">io.github._0cwa.LearnHarness.desktop</launchable>
