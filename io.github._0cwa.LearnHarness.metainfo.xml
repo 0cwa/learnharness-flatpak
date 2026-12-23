@@ -7,12 +7,30 @@
   <project_license>AGPL-3.0-only</project_license>
   <developer id="io.github.amosblomqvist"><name>Amos Blomqvist</name></developer>
   <description>
-    <p>Choose a learning goal, practice with an AI tutor, and track your understanding across sessions. Connect your own model provider or use a local model server.</p>
-    <p>This community package is maintained independently of LearnHarness.</p>
+    <p>LearnHarness uses AI agents to plan and teach lessons, from what you understand now to what you want to know. It uses your answers and reasoning to decide what you need next.</p>
+    <ul>
+      <li>Follow a plan that adapts as you learn</li>
+      <li>Practice with varied problems in separate sessions</li>
+      <li>Build a knowledge graph that carries over between sessions</li>
+      <li>Bring your own PDFs, photos and notes</li>
+    </ul>
+    <p>Connect your own model provider or use a local model server. Your chats, graph and settings stay on your computer; model requests go to the provider you choose. Web research and cloud dictation also use online services.</p>
+    <p>This is an unofficial community build.</p>
   </description>
   <launchable type="desktop-id">io.github._0cwa.LearnHarness.desktop</launchable>
-  <url type="homepage">https://github.com/amosblomqvist/learnharness</url>
+  <url type="homepage">https://learnharness.ai</url>
   <url type="bugtracker">https://github.com/0cwa/learnharness-flatpak/issues</url>
+  <url type="vcs-browser">https://github.com/amosblomqvist/learnharness</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Work through a lesson</caption>
+      <image>https://0cwa.github.io/flatpaks/screenshots/io.github._0cwa.LearnHarness/lesson.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>See what you know as a graph</caption>
+      <image>https://0cwa.github.io/flatpaks/screenshots/io.github._0cwa.LearnHarness/graph.png</image>
+    </screenshot>
+  </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.9.3" date="2026-12-21"/>
